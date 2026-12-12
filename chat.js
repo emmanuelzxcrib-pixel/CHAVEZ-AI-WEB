@@ -1,57 +1,72 @@
-export default async function handler(req, res) {
+export default async (req) => {
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Método no permitido." });
-  }
-
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({
-      error: "Falta configurar OPENAI_API_KEY en el servidor."
+    return new Response(JSON.stringify({ error: "Método no permitido." }), {
+      status: 405,
+      headers: { "Content-Type": "application/json" }
     });
   }
 
-  const messages = req.body?.messages;
-  if (!Array.isArray(messages) || messages.length === 0) {
-    return res.status(400).json({ error: "Envía un mensaje para comenzar." });
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    return new Response(JSON.stringify({ error: "Falta configurar GROQ_API_KEY en Netlify." }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" }
+    });
   }
 
-  const safeMessages = messages.slice(-12).map((m) => ({
-    role: m.role === "assistant" ? "assistant" : "user",
-    content: String(m.content || "").slice(0, 4000)
-  }));
-
   try {
-    const response = await fetch("https://api.openai.com/v1/responses", {
+    const body = await req.json();
+    const messages = body?.messages;
+
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return new Response(JSON.stringify({ error: "Envía un mensaje para comenzar." }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+
+    const safeMessages = [
+      {
+        role: "system",
+        content: "Eres CHAVEZ AI, un asistente amable, útil y seguro. Responde en español claro."
+      },
+      ...messages.slice(-12).map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: String(m.content || "").slice(0, 4000)
+      }))
+    ];
+
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${apiKey}`,
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "gpt-6-luna",
-        instructions: "Eres CHAVEZ AI, un asistente amable, útil y seguro. Responde en español claro. No afirmes ser humano. Si no sabes algo, dilo.",
-        input: safeMessages,
-        max_output_tokens: 700
+        model: "llama-3.3-70b-versatile",
+        messages: safeMessages
       })
     });
 
     const data = await response.json();
+
     if (!response.ok) {
-      console.error("OpenAI API error:", data);
-      return res.status(502).json({
-        error: "La IA no pudo responder. Revisa la configuración de la API."
+      return new Response(JSON.stringify({ error: data?.error?.message || "Error al consultar Groq." }), {
+        status: response.status,
+        headers: { "Content-Type": "application/json" }
       });
     }
 
-    const answer = (data.output || [])
-      .flatMap(item => item.content || [])
-      .filter(item => item.type === "output_text")
-      .map(item => item.text)
-      .join("\n");
+    const reply = data?.choices?.[0]?.message?.content || "No pude generar una respuesta.";
 
-    return res.status(200).json({ answer: answer || "No recibí una respuesta. Inténtalo otra vez." });
+    return new Response(JSON.stringify({ reply }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" }
+    });
   } catch (error) {
-    console.error(error);
-    return res.status(500).json({ error: "Error de conexión. Inténtalo de nuevo." });
+    return new Response(JSON.stringify({ error: "Error interno del servidor." }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" }
+    });
   }
-}
+};
